@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Task Manager</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: 'Segoe UI', sans-serif; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh; padding: 40px 20px; }
+        .container { max-width: 900px; margin: 0 auto; }
+        h1 { color: white; text-align: center; margin-bottom: 30px; font-size: 2.5em; text-shadow: 2px 2px 4px rgba(0,0,0,0.2); }
+
+        .panel {
+            background: white; padding: 25px; border-radius: 15px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.2); margin-bottom: 25px;
+        }
+
+        .hidden { display: none !important; }
+
+        select, input, textarea, button {
+            padding: 12px; margin: 8px 0; border: 2px solid #e0e0e0;
+            border-radius: 8px; font-size: 15px; font-family: inherit;
+            transition: all 0.3s;
+        }
+
+        select:focus, input:focus, textarea:focus {
+            outline: none; border-color: #667eea;
+        }
+
+        select, input { width: 100%; }
+        textarea { width: 100%; height: 70px; resize: vertical; }
+
+        button {
+            background: #667eea; color: white; border: none;
+            cursor: pointer; padding: 12px 25px; font-weight: bold;
+            transition: all 0.3s;
+        }
+        button:hover { background: #5a67d8; transform: translateY(-2px); box-shadow: 0 5px 15px rgba(102,126,234,0.4); }
+        button.danger { background: #fc5c65; }
+        button.danger:hover { background: #eb3b5a; }
+        button.success { background: #20bf6b; }
+        button.success:hover { background: #26de81; }
+        button.small { padding: 6px 12px; font-size: 13px; }
+
+        .task {
+            border: 2px solid #f0f0f0; padding: 20px; margin: 12px 0;
+            border-radius: 12px; display: grid; grid-template-columns: 1fr auto;
+            gap: 15px; align-items: center; transition: all 0.3s;
+        }
+        .task:hover { border-color: #667eea; box-shadow: 0 5px 15px rgba(0,0,0,0.1); }
+
+        .badge {
+            display: inline-block; padding: 5px 15px; border-radius: 20px;
+            font-size: 12px; font-weight: bold; color: white; margin-left: 10px;
+        }
+        .badge-TODO { background: #a0aec0; }
+        .badge-IN_PROGRESS { background: #ed8936; }
+        .badge-DONE { background: #48bb78; }
+        .badge-CANCELLED { background: #fc5c65; }
+
+        .user-info {
+            display: flex; justify-content: space-between; align-items: center;
+            padding-bottom: 15px; border-bottom: 2px solid #f0f0f0; margin-bottom: 20px;
+        }
+        .user-info strong { color: #667eea; font-size: 1.1em; }
+
+        .actions { display: flex; gap: 10px; align-items: center; }
+        .deadline-info { font-size: 0.9em; color: #718096; margin-top: 5px; }
+
+        .error-message {
+            background: #fff5f5; color: #c53030; padding: 12px; border-radius: 8px;
+            margin: 10px 0; border: 1px solid #feb2b2; display: none;
+        }
+
+        @media (max-width: 600px) {
+            .task { grid-template-columns: 1fr; }
+            .actions { flex-wrap: wrap; }
+        }
+    </style>
+</head>
+<body>
+<div class="container">
+    <h1>📋 Task Manager</h1>
+
+    <div id="loginPanel" class="panel">
+        <h3 style="margin-bottom: 15px;">🔐 Вход в систему</h3>
+        <select id="userSelect"><option value="">Выберите пользователя...</option></select>
+        <button onclick="login()" style="width: 100%; margin-top: 15px;">Войти</button>
+    </div>
+
+    <div id="tasksPanel" class="panel hidden">
+        <div class="user-info">
+            <div>👤 <strong id="currentUserName"></strong> <span style="color: #a0aec0;">(<span id="currentUserRole"></span>)</span></div>
+            <button onclick="logout()" class="small">🔄 Сменить пользователя</button>
+        </div>
+
+        <div id="errorMessage" class="error-message"></div>
+
+        <button onclick="showCreateForm()" style="margin-bottom: 20px;">➕ Новая задача</button>
+
+        <div id="createForm" class="hidden" style="margin-bottom: 20px; padding: 20px; background: #f7fafc; border-radius: 10px;">
+            <input type="text" id="taskTitle" placeholder="Название задачи *">
+            <textarea id="taskDescription" placeholder="Описание"></textarea>
+            <input type="date" id="taskDeadline">
+            <div style="display: flex; gap: 10px; margin-top: 10px;">
+                <button onclick="createTask()" class="success">💾 Сохранить</button>
+                <button onclick="hideCreateForm()">Отмена</button>
+            </div>
+        </div>
+
+        <div id="tasksList"></div>
+    </div>
+</div>
+
+<script>
+    let currentUser = null;
+    const API = '/api';
+
+    async function loadUsers() {
+        try {
+            const res = await fetch(`${API}/users`);
+            const users = await res.json();
+            const select = document.getElementById('userSelect');
+            select.innerHTML = '<option value="">Выберите пользователя...</option>';
+            users.forEach(u => {
+                const opt = document.createElement('option');
+                opt.value = u.id;
+                opt.textContent = `${u.name} (${u.role === 'ADMIN' ? 'Администратор' : 'Пользователь'})`;
+                select.appendChild(opt);
+            });
+        } catch (err) {
+            console.error('Ошибка загрузки пользователей:', err);
+        }
+    }
+
+    async function login() {
+        const id = document.getElementById('userSelect').value;
+        if (!id) return alert('Выберите пользователя!');
+
+        try {
+            const res = await fetch(`${API}/login/${id}`, { method: 'POST' });
+            if (!res.ok) throw new Error('Ошибка входа');
+
+            currentUser = await res.json();
+            document.getElementById('loginPanel').classList.add('hidden');
+            document.getElementById('tasksPanel').classList.remove('hidden');
+            document.getElementById('currentUserName').textContent = currentUser.name;
+            document.getElementById('currentUserRole').textContent =
+                currentUser.role === 'ADMIN' ? 'Администратор' : 'Пользователь';
+
+            hideError();
+            await loadTasks();
+        } catch (err) {
+            alert('Ошибка входа: ' + err.message);
+        }
+    }
+
+    function logout() {
+        currentUser = null;
+        document.getElementById('loginPanel').classList.remove('hidden');
+        document.getElementById('tasksPanel').classList.add('hidden');
+
+        loadUsers();
+    }
+
+    async function loadTasks() {
+        try {
+            const res = await fetch(`${API}/tasks`, {
+                headers: { 'X-User-Id': currentUser.id }
+            });
+            const tasks = await res.json();
+
+            const container = document.getElementById('tasksList');
+            if (tasks.length === 0) {
+                container.innerHTML = '<p style="text-align: center; color: #a0aec0; padding: 30px;">Нет задач. Создайте первую!</p>';
+                return;
+            }
+
+            container.innerHTML = tasks.map(t => `
+                    <div class="task">
+                        <div>
+                            <h3 style="margin-bottom: 8px;">
+                                ${escapeHtml(t.title)}
+                                <span class="badge badge-${t.status}">${getStatusText(t.status)}</span>
+                            </h3>
+                            <p style="color: #4a5568; margin-bottom: 8px;">${escapeHtml(t.description || 'Нет описания')}</p>
+                            <p class="deadline-info">
+                                📅 Дедлайн: ${t.deadline || 'Без срока'} |
+                                ✍️ Автор ID: ${t.authorId}
+                                ${t.assigneeId ? `| 👤 Исполнитель ID: ${t.assigneeId}` : ''}
+                            </p>
+                        </div>
+                        <div class="actions">
+                            <select onchange="changeStatus(${t.id}, this.value)" style="width: auto;">
+                                <option value="">Статус</option>
+                                <option value="TODO">TODO</option>
+                                <option value="IN_PROGRESS">В работе</option>
+                                <option value="DONE">Выполнено</option>
+                                <option value="CANCELLED">Отменено</option>
+                            </select>
+                            <button class="danger small" onclick="deleteTask(${t.id})">🗑</button>
+                        </div>
+                    </div>
+                `).join('');
+        } catch (err) {
+            showError('Ошибка загрузки задач');
+        }
+    }
+
+    function getStatusText(status) {
+        const map = {
+            TODO: 'К выполнению',
+            IN_PROGRESS: 'В работе',
+            DONE: 'Выполнена',
+            CANCELLED: 'Отменена'
+        };
+        return map[status] || status;
+    }
+
+    function escapeHtml(text) {
+        const div = document.createElement('div');
+        div.textContent = text;
+        return div.innerHTML;
+    }
+
+    async function createTask() {
+        const title = document.getElementById('taskTitle').value.trim();
+        const description = document.getElementById('taskDescription').value.trim();
+        const deadline = document.getElementById('taskDeadline').value || null;
+
+        if (!title) return showError('Введите название задачи!');
+
+        try {
+            const res = await fetch(`${API}/tasks`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-User-Id': currentUser.id
+                },
+                body: JSON.stringify({ title, description, deadline })
+            });
+
+            if (!res.ok) throw new Error('Ошибка создания');
+
+            hideCreateForm();
+            hideError();
+            await loadTasks();
+        } catch (err) {
+            showError('Ошибка создания задачи');
+        }
+    }
+
+    async function changeStatus(taskId, status) {
+        if (!status) return;
+
+        try {
+            const res = await fetch(`${API}/tasks/${taskId}/status`, {
+                method: 'PUT',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-User-Id': currentUser.id
+                },
+                body: JSON.stringify({ status })
+            });
+
+            if (res.status === 403) {
+                const data = await res.json();
+                showError(data.error || 'Нет прав на изменение');
+            } else if (!res.ok) {
+                throw new Error('Ошибка');
+            } else {
+                hideError();
+            }
+
+            await loadTasks();
+        } catch (err) {
+            showError('Ошибка изменения статуса');
+        }
+    }
+
+    async function deleteTask(taskId) {
+        if (!confirm('Удалить задачу?')) return;
+
+        try {
+            const res = await fetch(`${API}/tasks/${taskId}`, {
+                method: 'DELETE',
+                headers: { 'X-User-Id': currentUser.id }
+            });
+
+            if (res.status === 403) {
+                const data = await res.json();
+                showError(data.error || 'Нет прав на удаление');
+            } else if (!res.ok) {
+                throw new Error('Ошибка удаления');
+            } else {
+                hideError();
+            }
+
+            await loadTasks();
+        } catch (err) {
+            showError('Ошибка удаления задачи');
+        }
+    }
+
+    function showCreateForm() {
+        document.getElementById('createForm').classList.remove('hidden');
+        document.getElementById('taskTitle').value = '';
+        document.getElementById('taskDescription').value = '';
+        document.getElementById('taskDeadline').value = '';
+        document.getElementById('taskTitle').focus();
+    }
+
+    function hideCreateForm() {
+        document.getElementById('createForm').classList.add('hidden');
+    }
+
+    function showError(message) {
+        const errorDiv = document.getElementById('errorMessage');
+        errorDiv.textContent = '⚠️ ' + message;
+        errorDiv.style.display = 'block';
+        setTimeout(() => hideError(), 5000);
+    }
+
+    function hideError() {
+        document.getElementById('errorMessage').style.display = 'none';
+    }
+
+    loadUsers();
+</script>
+</body>
+</html>
